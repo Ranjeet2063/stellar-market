@@ -418,7 +418,8 @@ export class DisputeService {
     cursor?: string,
     limit: number = 20,
   ) {
-    const safeLimit = Math.min(Math.max(1, limit), 100);
+    const normalizedLimit = Number.isNaN(limit) ? 20 : Math.floor(limit);
+    const safeLimit = Math.min(Math.max(1, normalizedLimit), 100);
 
     const votes = await prisma.disputeVote.findMany({
       where: { disputeId },
