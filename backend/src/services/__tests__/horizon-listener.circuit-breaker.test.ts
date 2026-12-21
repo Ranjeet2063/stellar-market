@@ -130,6 +130,63 @@ describe("CircuitBreaker", () => {
     expect(cb.getStatus().reconnectAttempts).toBeGreaterThan(afterOpen);
     jest.useRealTimers();
   });
+
+  it("allows only one concurrent probe while HALF_OPEN until the probe resolves", async () => {
+    jest.useFakeTimers();
+    for (let i = 0; i < 5; i++) cb.onFailure();
+    expect(cb.getStatus().state).toBe("OPEN");
+
+    jest.advanceTimersByTime(61_000);
+
+    let resolveProbe!: () => void;
+    const probeDeferred = new Promise<void>((resolve) => {
+      resolveProbe = resolve;
+    });
+
+    const executed: number[] = [];
+    const runCall = async (id: number) => {
+      if (!cb.allowRequest()) {
+        return "blocked";
+      }
+      executed.push(id);
+      await probeDeferred;
+      cb.onSuccess();
+      return "allowed";
+    };
+
+    const p1 = runCall(1);
+    const p2 = runCall(2);
+    const p3 = runCall(3);
+
+    expect(cb.getStatus().state).toBe("HALF_OPEN");
+    expect(executed).toEqual([1]);
+
+    resolveProbe();
+    const results = await Promise.all([p1, p2, p3]);
+
+    expect(results).toEqual(["allowed", "blocked", "blocked"]);
+    expect(cb.getStatus().state).toBe("CLOSED");
+    expect(cb.allowRequest()).toBe(true);
+    jest.useRealTimers();
+  });
+
+  it("allows a new single probe after a failed probe and another cool-down", () => {
+    jest.useFakeTimers();
+    for (let i = 0; i < 5; i++) cb.onFailure();
+
+    jest.advanceTimersByTime(61_000);
+    expect(cb.allowRequest()).toBe(true);
+    expect(cb.allowRequest()).toBe(false);
+
+    cb.onFailure(); // HALF_OPEN → OPEN
+    expect(cb.getStatus().state).toBe("OPEN");
+    expect(cb.allowRequest()).toBe(false);
+
+    jest.advanceTimersByTime(61_000);
+    expect(cb.allowRequest()).toBe(true);
+    expect(cb.allowRequest()).toBe(false);
+    jest.useRealTimers();
+  });
 });
 
 // ─── getHorizonListenerHealth / getCircuitBreakerStatus integration ───────────

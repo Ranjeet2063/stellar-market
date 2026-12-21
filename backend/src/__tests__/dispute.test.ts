@@ -324,6 +324,83 @@ describe("Dispute Management System", () => {
     });
   });
 
+  describe("getVotesByDisputeId", () => {
+    it.each([0, -1, -50])(
+      "clamps limit <= 0 (%i) to 1 before passing take to Prisma",
+      async (invalidLimit) => {
+        prismaMock.disputeVote.findMany.mockResolvedValueOnce([
+          { id: "vote-1" },
+          { id: "vote-2" },
+        ]);
+
+        const result = await DisputeService.getVotesByDisputeId(
+          disputeId,
+          undefined,
+          invalidLimit,
+        );
+
+        expect(prismaMock.disputeVote.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { disputeId },
+            take: 2, // safeLimit (1) + 1
+          }),
+        );
+        expect(result.votes).toHaveLength(1);
+        expect(result.pagination).toEqual({
+          nextCursor: "vote-1",
+          hasMore: true,
+          limit: 1,
+        });
+      },
+    );
+
+    it("preserves the upper bound of 100 when limit exceeds 100", async () => {
+      prismaMock.disputeVote.findMany.mockResolvedValueOnce([]);
+
+      const result = await DisputeService.getVotesByDisputeId(
+        disputeId,
+        undefined,
+        250,
+      );
+
+      expect(prismaMock.disputeVote.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { disputeId },
+          take: 101, // safeLimit (100) + 1
+        }),
+      );
+      expect(result.pagination).toEqual({
+        nextCursor: null,
+        hasMore: false,
+        limit: 100,
+      });
+    });
+
+    it("falls back to default 20 for NaN and floors fractional limits", async () => {
+      prismaMock.disputeVote.findMany.mockResolvedValueOnce([]);
+      const nanResult = await DisputeService.getVotesByDisputeId(
+        disputeId,
+        undefined,
+        Number.NaN,
+      );
+      expect(prismaMock.disputeVote.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ take: 21 }),
+      );
+      expect(nanResult.pagination.limit).toBe(20);
+
+      prismaMock.disputeVote.findMany.mockResolvedValueOnce([]);
+      const floatResult = await DisputeService.getVotesByDisputeId(
+        disputeId,
+        undefined,
+        5.9,
+      );
+      expect(prismaMock.disputeVote.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ take: 6 }),
+      );
+      expect(floatResult.pagination.limit).toBe(5);
+    });
+  });
+
   describe("getDisputes", () => {
     it("should return paginated disputes", async () => {
       prismaMock.dispute.findMany.mockResolvedValueOnce([mockDispute]);
