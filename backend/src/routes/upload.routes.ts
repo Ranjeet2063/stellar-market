@@ -64,6 +64,38 @@ const getFileSchema = {
   }),
 };
 
+/**
+ * Horizon exposes a transaction's memo via `memo_type` plus `memo`. Evidence
+ * anchors carry the file's sha256 either as a text memo (the hex digest) or as
+ * a hash memo (base64-encoded 32-byte digest). Normalise both shapes to a
+ * lowercase hex string so we can compare them with the digest supplied by the
+ * client (issue #1949).
+ */
+function normaliseAnchorMemo(tx: unknown): string | null {
+  if (!tx || typeof tx !== "object") return null;
+  const record = tx as Record<string, unknown>;
+  const memoType = record.memo_type;
+  const memo = record.memo;
+
+  if (typeof memo !== "string" || !memo) return null;
+
+  if (memoType === "text" || memoType === "id") {
+    return memo.trim().toLowerCase();
+  }
+
+  if (memoType === "hash" || memoType === "return") {
+    try {
+      const decoded = Buffer.from(memo, "base64");
+      if (decoded.length !== 32) return null;
+      return decoded.toString("hex").toLowerCase();
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
 router.get("/avatars/:filename", (req, res) => {
   const filename = req.params.filename as string;
   if (!filename || filename.includes("..")) {
@@ -98,6 +130,13 @@ router.post(
       }
 
       const { jobId, disputeId, sha256, anchorTxHash } = req.body;
+
+      if (anchorTxHash && !sha256) {
+        fs.unlinkSync(req.file.path);
+        return res.status(400).json({
+          error: "sha256 is required when anchorTxHash is provided",
+        });
+      }
 
       if (!jobId && !disputeId) {
         // Clean up uploaded file
@@ -230,6 +269,27 @@ router.post(
             return res.status(422).json({
               error:
                 "Anchor transaction not found on the Stellar network. Provide a valid transaction hash.",
+            });
+          }
+
+          // Existence alone is not proof of anchoring: the transaction memo
+          // must carry this file's sha256 digest (issue #1949).
+          let anchoredTx: unknown;
+          try {
+            anchoredTx = await horizonRes.json();
+          } catch {
+            fs.unlinkSync(req.file.path);
+            return res.status(422).json({
+              error: "Unable to parse anchor transaction from the Stellar network.",
+            });
+          }
+
+          const txMemo = normaliseAnchorMemo(anchoredTx);
+          if (!txMemo || txMemo !== sha256.toLowerCase()) {
+            fs.unlinkSync(req.file.path);
+            return res.status(422).json({
+              error:
+                "Anchor transaction memo does not match the uploaded file's sha256.",
             });
           }
         } catch (error) {

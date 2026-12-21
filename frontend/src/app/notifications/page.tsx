@@ -15,7 +15,11 @@ const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000/api/v1";
 
 export default function NotificationsPage() {
   const { token, user } = useAuth();
-  const { liveNotifications, dismissLiveNotification } = useSocket();
+  const {
+    liveNotifications,
+    dismissLiveNotification,
+    markLiveNotificationAsRead,
+  } = useSocket();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -92,13 +96,15 @@ export default function NotificationsPage() {
           if (!updated.some((n) => !n.read)) setHasUnread(false);
           return updated;
         });
+        // A live notification may not exist in the fetched list at all.
+        markLiveNotificationAsRead(notification.id);
       } catch (error) {
         // Allow retry on failure
         markedRef.current.delete(notification.id);
         console.error("Failed to mark as read:", error);
       }
     },
-    [token],
+    [token, markLiveNotificationAsRead],
   );
 
   // IntersectionObserver: mark notifications as read when they scroll into view
@@ -157,6 +163,7 @@ export default function NotificationsPage() {
         },
       );
       setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      liveNotifications.forEach((n) => markLiveNotificationAsRead(n.id));
       setHasUnread(false);
     } catch (error) {
       console.error("Failed to mark all as read:", error);
