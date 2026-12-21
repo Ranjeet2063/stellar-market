@@ -2,6 +2,10 @@
  * Tests for #1126: a single shared source of truth for dispute/vote state, with
  * staleness guards so a stale/out-of-order response can never overwrite fresher
  * data, and so the resolve-button gate can never disagree with other displays.
+ *
+ * Also covers #1915: canResolve must gate on "IN_PROGRESS" (not the
+ * non-existent "VOTING" status) so the Finalize & Resolve button is enabled
+ * once enough votes are cast.
  */
 import "@testing-library/jest-dom";
 import React from "react";
@@ -32,7 +36,7 @@ function makeDispute(over: Partial<Dispute> = {}): Dispute {
     initiatorId: "u1",
     respondentId: "u2",
     reason: "Test dispute reason",
-    status: "VOTING",
+    status: "IN_PROGRESS",
     votesForClient: 0,
     votesForFreelancer: 0,
     minVotes: 3,
@@ -176,6 +180,43 @@ describe("DisputeStateContext — single source of truth (#1126)", () => {
     expect(screen.getByText("Ready to resolve")).toBeInTheDocument();
     // They can never be in the contradictory state the issue describes.
     expect(screen.queryByText(/more votes needed/)).not.toBeInTheDocument();
+  });
+
+  it("#1915: canResolve becomes true once totalVotes >= minVotes while status is IN_PROGRESS", async () => {
+    // Before enough votes: gate is off even though status is IN_PROGRESS.
+    mockedAxios.get.mockResolvedValueOnce({
+      data: makeDispute({
+        status: "IN_PROGRESS",
+        votesForClient: 1,
+        votesForFreelancer: 0,
+        minVotes: 3,
+      }),
+    });
+    renderProvider();
+    await waitFor(() =>
+      expect(screen.getByTestId("can-resolve")).toHaveTextContent("no"),
+    );
+    expect(screen.getByTestId("status")).toHaveTextContent("IN_PROGRESS");
+
+    // A refetch crosses minVotes: gate must flip to true.
+    mockedAxios.get.mockResolvedValueOnce({
+      data: makeDispute({
+        status: "IN_PROGRESS",
+        votesForClient: 2,
+        votesForFreelancer: 1,
+        minVotes: 3,
+        updatedAt: "2026-01-01T01:00:00.000Z",
+      }),
+    });
+    await act(async () => {
+      screen.getByText("refetch").click();
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("can-resolve")).toHaveTextContent("yes"),
+    );
+    // Sidebar also shows "Ready to resolve" from the same source.
+    expect(screen.getByText("Ready to resolve")).toBeInTheDocument();
   });
 
   it("recovers on SSE reconnection: a refetch after reconnect updates all consumers", async () => {
