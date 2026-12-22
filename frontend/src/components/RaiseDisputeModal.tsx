@@ -32,7 +32,7 @@ export default function RaiseDisputeModal({
   useFocusTrap(modalRef, { open: isOpen, onClose });
 
   const [reason, setReason] = useState("");
-  const [minVotes, setMinVotes] = useState<number>(3);
+  const [minVotes, setMinVotes] = useState<number | "">(3);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reasonTouched, setReasonTouched] = useState(false);
@@ -83,7 +83,13 @@ export default function RaiseDisputeModal({
       : trimmedReason.length < 20
         ? "Please describe the dispute in at least 20 characters."
         : null;
-  const canSubmit = isEscrowFunded && !processing && !reasonError;
+  const minVotesValid =
+    typeof minVotes === "number" &&
+    Number.isInteger(minVotes) &&
+    minVotes >= 3 &&
+    minVotes <= 21;
+  const canSubmit =
+    isEscrowFunded && !processing && !reasonError && minVotesValid;
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setFileError(null);
@@ -129,6 +135,11 @@ export default function RaiseDisputeModal({
       return;
     }
 
+    if (!minVotesValid) {
+      setError("Minimum votes must be an integer between 3 and 21.");
+      return;
+    }
+
     if (reason.length > 2000) {
       setError(
         "Reason must not exceed 2000 characters. Please shorten your description.",
@@ -147,7 +158,7 @@ export default function RaiseDisputeModal({
       const fetchRaiseDisputeXdr = async () => {
         const r = await axios.post(
           `${API_URL}/disputes/init-raise`,
-          { jobId: job.id, reason, minVotes },
+          { jobId: job.id, reason, minVotes: Number(minVotes) },
           { headers: { Authorization: `Bearer ${token}` } },
         );
         return r.data;
@@ -381,10 +392,20 @@ export default function RaiseDisputeModal({
               max={21}
               className="input-field"
               value={minVotes}
-              onChange={(e) => setMinVotes(parseInt(e.target.value))}
+              onChange={(e) => {
+                const value = e.target.value;
+                setMinVotes(
+                  value === "" ? "" : Number.isNaN(Number(value)) ? "" : Number(value),
+                );
+              }}
               disabled={processing}
               required
             />
+            {!minVotesValid && (
+              <p className="text-xs text-theme-error mt-1">
+                Enter a whole number from 3 to 21.
+              </p>
+            )}
             <p className="text-xs text-theme-text mt-1">
               The dispute automatically resolves when this many votes are cast.
             </p>

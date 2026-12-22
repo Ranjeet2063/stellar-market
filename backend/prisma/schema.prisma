@@ -271,6 +271,9 @@ model Milestone {
   onChainIndex     Int?
   contractDeadline DateTime?
   dueDate          DateTime?
+  submissionDescription String?
+  submissionLinks       String?
+  submissionAttachments String[] @default([])
   createdAt        DateTime        @default(now())
 
   job                       Job                        @relation(fields: [jobId], references: [id], onDelete: Cascade)
