@@ -86,7 +86,7 @@ The escrow contract enforces a strict state machine to prevent invalid transitio
 | Funded     | InProgress | `submit_milestone`            |
 | Funded     | Cancelled  | `cancel_job`                  |
 | Funded     | Expired    | `expire_job`                  |
-| InProgress | Completed  | `approve_milestone` (all)     |
+| InProgress | Completed  | `approve_milestone`, `approve_milestones_batch`, `finalize_inactivity_approval`, `release_partial_payment` (all milestones approved + `complete_job`), or `release_milestone` (all) |
 | InProgress | Disputed   | External dispute contract     |
 | InProgress | Cancelled  | `cancel_job` (no active work) |
 | InProgress | Expired    | `expire_job`                  |
