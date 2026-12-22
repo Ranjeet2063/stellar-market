@@ -22,6 +22,7 @@ export class CircuitBreaker {
   private lastFailureAt: number | null = null;
   private openedAt: number | null = null;
   private reconnectAttempts = 0;
+  private probeInFlight = false;
 
   private readonly failureThreshold: number;
   private readonly openDurationMs: number;
@@ -41,6 +42,7 @@ export class CircuitBreaker {
       const elapsed = Date.now() - (this.openedAt ?? 0);
       if (elapsed >= this.openDurationMs) {
         this.state = "HALF_OPEN";
+        this.probeInFlight = true;
         this.reconnectAttempts += 1;
         logger.info(
           { name: this.name, reconnectAttempts: this.reconnectAttempts },
@@ -51,7 +53,11 @@ export class CircuitBreaker {
       return false;
     }
 
-    // HALF_OPEN: allow the single probe through
+    // HALF_OPEN: allow only a single in-flight probe through
+    if (this.probeInFlight) {
+      return false;
+    }
+    this.probeInFlight = true;
     return true;
   }
 
@@ -64,6 +70,7 @@ export class CircuitBreaker {
       );
     }
     this.state = "CLOSED";
+    this.probeInFlight = false;
     this.consecutiveFailures = 0;
     this.lastFailureAt = null;
     this.openedAt = null;
@@ -76,6 +83,7 @@ export class CircuitBreaker {
 
     if (this.state === "HALF_OPEN") {
       this.state = "OPEN";
+      this.probeInFlight = false;
       this.openedAt = Date.now();
       this.reconnectAttempts += 1;
       logger.warn(
@@ -90,6 +98,7 @@ export class CircuitBreaker {
       this.state === "CLOSED"
     ) {
       this.state = "OPEN";
+      this.probeInFlight = false;
       this.openedAt = Date.now();
       this.reconnectAttempts += 1;
       logger.warn(

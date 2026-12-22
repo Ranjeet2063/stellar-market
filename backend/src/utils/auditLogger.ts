@@ -1,4 +1,5 @@
 import { AuditService } from "../services/audit.service";
+import { logger } from "../lib/logger";
 
 /**
  * Audit logging entry points.
@@ -50,12 +51,17 @@ export const auditLogger = {
   log: (entry: AuditLogEntry): void => {
     // Fire-and-forget: enqueue is non-blocking and never throws for a DB issue,
     // so security-event call sites (which do not await) stay unaffected.
+    // .catch() ensures that a non-serialisable metadata value (e.g. BigInt,
+    // circular reference) in normalize() does not produce an unhandled promise
+    // rejection that could crash the process on modern Node.
     void AuditService.record({
       category: "SECURITY_EVENT",
       action: entry.action,
       actorId: entry.userId,
       metadata: entry.details,
       ipAddress: entry.ipAddress,
+    }).catch((err) => {
+      logger.error({ err }, "auditLogger.log: failed to record security event");
     });
   },
 };
