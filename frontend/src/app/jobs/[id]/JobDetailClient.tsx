@@ -30,6 +30,7 @@ import RaiseDisputeModal from "@/components/RaiseDisputeModal";
 import ReviewModal from "@/components/ReviewModal";
 import MilestoneTimeline, {
   getMilestoneDraftKey,
+  type MilestoneSubmissionDraft,
 } from "@/components/MilestoneTimeline";
 import MilestoneProgressTracker from "@/components/MilestoneProgressTracker";
 import TransactionConfirmationModal from "@/components/TransactionConfirmationModal";
@@ -73,6 +74,7 @@ type PendingOnChainAction = {
     | "CANCEL_JOB"
     | "CLAIM_REFUND";
   milestoneId?: string;
+  submissionDraft?: MilestoneSubmissionDraft;
   newDeadline?: string;
   onChainJobId?: number | string;
   /** Exchange-rate parity context for the FUND_JOB confirmation. */
@@ -112,6 +114,7 @@ type PendingConfirmation = {
   hash: string;
   confirmType: PendingOnChainAction["confirmType"];
   milestoneId?: string;
+  submissionDraft?: MilestoneSubmissionDraft;
   newDeadline?: string;
   onChainJobId?: number | string;
 };
@@ -396,6 +399,7 @@ export default function JobDetailClient({
           type: conf.confirmType,
           jobId: id,
           milestoneId: conf.milestoneId,
+          submissionDraft: conf.submissionDraft,
           newDeadline: conf.newDeadline,
           onChainJobId: conf.onChainJobId,
         },
@@ -579,6 +583,7 @@ export default function JobDetailClient({
         hash: txResult.hash!,
         confirmType: action.confirmType,
         milestoneId: action.milestoneId,
+        submissionDraft: action.submissionDraft,
         newDeadline: action.newDeadline,
         onChainJobId,
       });
@@ -591,6 +596,7 @@ export default function JobDetailClient({
           type: action.confirmType,
           jobId: id,
           milestoneId: action.milestoneId,
+          submissionDraft: action.submissionDraft,
           newDeadline: action.newDeadline,
           onChainJobId,
         },
@@ -614,14 +620,9 @@ export default function JobDetailClient({
         action.milestoneId &&
         job
       ) {
-        const milestoneIndex = job.milestones.findIndex(
-          (milestone) => milestone.id === action.milestoneId,
+        window.localStorage.removeItem(
+          getMilestoneDraftKey(job.id, action.milestoneId),
         );
-        if (milestoneIndex !== -1) {
-          window.localStorage.removeItem(
-            getMilestoneDraftKey(job.id, milestoneIndex),
-          );
-        }
       }
 
       if (action.confirmType === "PROPOSE_REVISION") {
@@ -649,6 +650,7 @@ export default function JobDetailClient({
       | "cancel"
       | "refund",
     milestoneId?: string,
+    submissionDraft?: MilestoneSubmissionDraft,
   ) => {
     setError(null);
 
@@ -683,7 +685,7 @@ export default function JobDetailClient({
         actionLabel = "Confirm approval";
       } else if (action === "submit") {
         endpoint = "/escrow/init-submit";
-        payload = { milestoneId };
+        payload = { milestoneId, submissionDraft };
         type = "SUBMIT_MILESTONE";
         title = "Submit milestone";
         description = "Submit the milestone for client review.";
@@ -725,6 +727,7 @@ export default function JobDetailClient({
         xdr: res.data.xdr,
         confirmType: type,
         milestoneId,
+        submissionDraft,
         newDeadline:
           action === "extend-deadline" && milestoneId
             ? extendDeadlineDate[milestoneId]
@@ -806,8 +809,11 @@ export default function JobDetailClient({
     }
   };
 
-  const handleSubmitMilestone = async (milestoneId: string) => {
-    await handleEscrowAction("submit", milestoneId);
+  const handleSubmitMilestone = async (
+    milestoneId: string,
+    draft?: MilestoneSubmissionDraft,
+  ) => {
+    await handleEscrowAction("submit", milestoneId, draft);
   };
 
   const handleApproveMilestone = async (milestoneId: string) => {
@@ -1291,7 +1297,9 @@ export default function JobDetailClient({
               isFreelancerOnJob={isFreelancerOnJob}
               actioningMilestoneId={actioningMilestoneId}
               recentlyApprovedMilestoneId={recentlyApprovedMilestoneId}
-              onSubmitMilestone={(milestoneId) => void handleSubmitMilestone(milestoneId)}
+              onSubmitMilestone={(milestoneId, draft) =>
+                void handleSubmitMilestone(milestoneId, draft)
+              }
               onApproveMilestone={(milestoneId) => setApproveMilestoneModalId(milestoneId)}
               onRequestRevision={(milestoneId) =>
                 void handleUpdateMilestoneStatus(milestoneId, "REJECTED")
@@ -1850,6 +1858,7 @@ export default function JobDetailClient({
           isOpen={proposeRevisionOpen}
           onClose={() => setProposeRevisionOpen(false)}
           initialRows={revisionInitialMilestones}
+          currentMilestones={revisionInitialMilestones}
           processing={processing}
           onSubmit={async (milestones) => {
             await handleRevisionEscrow("propose", milestones);

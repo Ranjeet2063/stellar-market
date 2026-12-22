@@ -514,7 +514,7 @@ const EXPECTED_CONTRACT_FN: Record<string, string> = {
  * operation type.
  */
 router.post("/confirm-tx", authenticate, idempotency(), asyncHandler(async (req: AuthRequest, res: Response) => {
-  const { hash, type, jobId, milestoneId, onChainJobId, newDeadline } = req.body;
+  const { hash, type, jobId, milestoneId, onChainJobId, newDeadline, submissionDraft } = req.body;
 
   // ── 1. Decode on-chain effects ────────────────────────────────────────────
   const effects = await ContractService.verifyTransactionEffects(hash);
@@ -655,9 +655,24 @@ router.post("/confirm-tx", authenticate, idempotency(), asyncHandler(async (req:
 
     let affectedJobId: string | null = null;
     await prisma.$transaction(async (tx) => {
+      const validSubmissionDraft =
+        submissionDraft &&
+        typeof submissionDraft.description === "string" &&
+        typeof submissionDraft.links === "string" &&
+        Array.isArray(submissionDraft.attachmentNames) &&
+        submissionDraft.attachmentNames.every((name: unknown) => typeof name === "string");
       const updatedMilestone = await tx.milestone.update({
         where: { id: milestoneId },
-        data: { status: "SUBMITTED" },
+        data: {
+          status: "SUBMITTED",
+          ...(validSubmissionDraft
+            ? {
+                submissionDescription: submissionDraft.description,
+                submissionLinks: submissionDraft.links,
+                submissionAttachments: submissionDraft.attachmentNames,
+              }
+            : {}),
+        },
         include: { job: true },
       });
       if (!updatedMilestone.jobId) return;

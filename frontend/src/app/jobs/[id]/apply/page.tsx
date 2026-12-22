@@ -89,6 +89,22 @@ export default function ApplyPage() {
     );
   }
 
+  if (job.status !== "OPEN") {
+    return (
+      <div className="max-w-2xl mx-auto px-4 py-12 text-center">
+        <p className="text-theme-text mb-4">
+          This job is no longer open for applications.
+        </p>
+        <Link
+          href={`/jobs/${jobId}`}
+          className="text-stellar-blue hover:underline"
+        >
+          Back to Job
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-2xl mx-auto px-4 py-12">
       <Link
