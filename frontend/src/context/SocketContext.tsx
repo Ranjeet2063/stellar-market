@@ -19,6 +19,7 @@ interface SocketContextValue {
   isConnected: boolean;
   liveNotifications: Notification[];
   dismissLiveNotification: (id: string) => void;
+  markLiveNotificationAsRead: (id: string) => void;
 }
 
 const SocketContext = createContext<SocketContextValue>({
@@ -26,6 +27,7 @@ const SocketContext = createContext<SocketContextValue>({
   isConnected: false,
   liveNotifications: [],
   dismissLiveNotification: () => {},
+  markLiveNotificationAsRead: () => {},
 });
 
 export function SocketProvider({ children }: { children: React.ReactNode }) {
@@ -81,6 +83,15 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     setLiveNotifications((prev) => prev.filter((n) => n.id !== id));
   }, []);
 
+  // Live notifications never pass through the fetched-notifications array, so
+  // flip their read flag in this list as well (issue #1932). This keeps the
+  // rendered item in sync and prevents a repeat read request on the next click.
+  const markLiveNotificationAsRead = useCallback((id: string) => {
+    setLiveNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, read: true } : n)),
+    );
+  }, []);
+
   return (
     <SocketContext.Provider
       value={{
@@ -88,6 +99,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         isConnected,
         liveNotifications,
         dismissLiveNotification,
+        markLiveNotificationAsRead,
       }}
     >
       {children}

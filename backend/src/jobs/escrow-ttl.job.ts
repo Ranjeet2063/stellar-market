@@ -1,3 +1,4 @@
+import Redis from "ioredis";
 import { PrismaClient, NotificationType } from "@prisma/client";
 import { Keypair, TransactionBuilder, rpc, nativeToScVal, Contract, BASE_FEE } from "@stellar/stellar-sdk";
 import { config } from "../config";
@@ -14,6 +15,34 @@ const WARNING_THRESHOLD_DAYS = 14;
 const AUTO_EXTEND_THRESHOLD_DAYS = 7;
 /** Do not repeat the warning for the same job within this window. */
 const DUPLICATE_ALERT_WINDOW_MS = 24 * ONE_HOUR_MS;
+
+// Distributed lock (mirrors expiry.job.ts): the keeper account is shared by
+// every backend instance, so concurrent sweeps race on its sequence number.
+const LOCK_KEY = "lock:escrow-ttl-job";
+const LOCK_TTL_MS = 55_000;
+
+function getRedisClient(): Redis | null {
+  const url = process.env.REDIS_URL || "redis://localhost:6379";
+  if (!url) return null;
+  try {
+    return new Redis(url, {
+      maxRetriesPerRequest: 1,
+      lazyConnect: true,
+      enableReadyCheck: false,
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function acquireLock(redis: Redis): Promise<boolean> {
+  const result = await redis.set(LOCK_KEY, "1", "PX", LOCK_TTL_MS, "NX");
+  return result === "OK";
+}
+
+async function releaseLock(redis: Redis): Promise<void> {
+  await redis.del(LOCK_KEY);
+}
 
 async function checkEscrowTtls(): Promise<void> {
   logger.info("[EscrowTtlJob] Checking escrow TTLs...");
@@ -135,10 +164,45 @@ async function checkEscrowTtls(): Promise<void> {
   }
 }
 
+async function executeWithLock(): Promise<void> {
+  const redis = getRedisClient();
+
+  if (redis) {
+    try {
+      await redis.connect();
+      const acquired = await acquireLock(redis);
+      if (!acquired) {
+        logger.debug(
+          "[EscrowTtlJob] Lock not acquired — another instance is handling the sweep",
+        );
+        await redis.quit();
+        return;
+      }
+    } catch (err) {
+      logger.warn({ err }, "[EscrowTtlJob] Redis lock error, proceeding without lock");
+    }
+  } else {
+    logger.debug("[EscrowTtlJob] No Redis configured, proceeding without distributed lock");
+  }
+
+  try {
+    await checkEscrowTtls();
+  } finally {
+    if (redis) {
+      try {
+        await releaseLock(redis);
+        await redis.quit();
+      } catch {
+        // Best-effort lock release
+      }
+    }
+  }
+}
+
 export function startEscrowTtlJob(): void {
-  checkEscrowTtls();
-  setInterval(checkEscrowTtls, ONE_HOUR_MS);
-  logger.info("[EscrowTtlJob] Scheduled — runs every hour");
+  void executeWithLock();
+  setInterval(executeWithLock, ONE_HOUR_MS);
+  logger.info("[EscrowTtlJob] Scheduled — runs every hour with distributed lock");
 }
 
 export {
