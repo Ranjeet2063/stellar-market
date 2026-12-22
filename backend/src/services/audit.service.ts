@@ -308,10 +308,20 @@ async function persist(item: OutboxItem): Promise<void> {
 function normalize(input: AuditRecordInput): OutboxItem {
   // Strip anything non-serialisable up front so what we hash equals what we
   // store equals what verification later recomputes.
-  const metadata =
-    input.metadata === undefined || input.metadata === null
-      ? null
-      : (JSON.parse(JSON.stringify(input.metadata)) as Prisma.JsonValue);
+  // The try/catch guards against BigInt values or circular references in
+  // on-chain metadata flows — both cause JSON.stringify to throw, which would
+  // reject the promise returned by record() and, in fire-and-forget callers
+  // like auditLogger.log, produce an unhandled rejection that can crash Node.
+  let metadata: Prisma.JsonValue | null = null;
+  if (input.metadata !== undefined && input.metadata !== null) {
+    try {
+      metadata = JSON.parse(JSON.stringify(input.metadata)) as Prisma.JsonValue;
+    } catch {
+      // Fall back to a safe string so the audit entry is still recorded,
+      // just without the raw (non-serialisable) metadata payload.
+      metadata = `[non-serialisable metadata: ${String(input.metadata)}]`;
+    }
+  }
   return {
     category: input.category,
     action: input.action,

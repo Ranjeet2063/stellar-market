@@ -1736,11 +1736,44 @@ impl EscrowContract {
                 {
                     // Pay deferred-approved milestone funds to the freelancer first.
                     if deferred_to_freelancer > 0 {
-                        token_client.transfer(
-                            &env.current_contract_address(),
-                            &job.freelancer,
-                            &deferred_to_freelancer,
-                        );
+                        for ms in job.milestones.iter() {
+                            if ms.status != MilestoneStatus::Approved || ms.token.is_some() {
+                                continue;
+                            }
+                            let disbursed = get_milestone_disbursed(&env, job_id, ms.id);
+                            if disbursed > 0 {
+                                continue;
+                            }
+                            let sub_key = DataKey::SubAssignment(job_id, ms.id);
+                            let sub_opt: Option<SubAssignment> = env.storage().persistent().get(&sub_key);
+                            if let Some(mut sub) = sub_opt {
+                                if sub.status == SubAssignmentStatus::Active {
+                                    let sub_amount = if sub.amount <= ms.amount {
+                                        sub.amount
+                                    } else {
+                                        ms.amount
+                                    };
+                                    let main_amount = ms.amount - sub_amount;
+                                    if sub_amount > 0 {
+                                        token_client.transfer(&env.current_contract_address(), &sub.sub_freelancer, &sub_amount);
+                                    }
+                                    if main_amount > 0 {
+                                        token_client.transfer(&env.current_contract_address(), &job.freelancer, &main_amount);
+                                    }
+                                    let sub_fl = sub.sub_freelancer.clone();
+                                    sub.status = SubAssignmentStatus::Paid;
+                                    env.storage().persistent().set(&sub_key, &sub);
+                                    env.events().publish(
+                                        (symbol_short!("escrow"), symbol_short!("sub_paid")),
+                                        (job_id, ms.id, sub_fl, sub_amount),
+                                    );
+                                } else {
+                                    token_client.transfer(&env.current_contract_address(), &job.freelancer, &ms.amount);
+                                }
+                            } else {
+                                token_client.transfer(&env.current_contract_address(), &job.freelancer, &ms.amount);
+                            }
+                        }
                     }
 
                     // Withdraw the remaining default-token escrow balance to the admin recipient.
@@ -1782,11 +1815,44 @@ impl EscrowContract {
 
                         // Pay deferred amounts to freelancer for this token.
                         if tb_deferred > 0 {
-                            tb_token_client.transfer(
-                                &env.current_contract_address(),
-                                &job.freelancer,
-                                &tb_deferred,
-                            );
+                            for ms in job.milestones.iter() {
+                                if ms.status != MilestoneStatus::Approved || ms.token.as_ref() != Some(&tb.token) {
+                                    continue;
+                                }
+                                let disbursed = get_milestone_disbursed(&env, job_id, ms.id);
+                                if disbursed > 0 {
+                                    continue;
+                                }
+                                let sub_key = DataKey::SubAssignment(job_id, ms.id);
+                                let sub_opt: Option<SubAssignment> = env.storage().persistent().get(&sub_key);
+                                if let Some(mut sub) = sub_opt {
+                                    if sub.status == SubAssignmentStatus::Active {
+                                        let sub_amount = if sub.amount <= ms.amount {
+                                            sub.amount
+                                        } else {
+                                            ms.amount
+                                        };
+                                        let main_amount = ms.amount - sub_amount;
+                                        if sub_amount > 0 {
+                                            tb_token_client.transfer(&env.current_contract_address(), &sub.sub_freelancer, &sub_amount);
+                                        }
+                                        if main_amount > 0 {
+                                            tb_token_client.transfer(&env.current_contract_address(), &job.freelancer, &main_amount);
+                                        }
+                                        let sub_fl = sub.sub_freelancer.clone();
+                                        sub.status = SubAssignmentStatus::Paid;
+                                        env.storage().persistent().set(&sub_key, &sub);
+                                        env.events().publish(
+                                            (symbol_short!("escrow"), symbol_short!("sub_paid")),
+                                            (job_id, ms.id, sub_fl, sub_amount),
+                                        );
+                                    } else {
+                                        tb_token_client.transfer(&env.current_contract_address(), &job.freelancer, &ms.amount);
+                                    }
+                                } else {
+                                    tb_token_client.transfer(&env.current_contract_address(), &job.freelancer, &ms.amount);
+                                }
+                            }
                         }
 
                         // Withdraw remaining funded balance (minus already-paid and deferred).
@@ -3498,9 +3564,44 @@ impl EscrowContract {
             .sum();
         let default_refund = job.total_amount - default_approved;
         let default_tc = token::Client::new(&env, &job.token);
+        
         if default_approved > 0 {
-            default_tc.transfer(&env.current_contract_address(), &job.freelancer, &default_approved);
+            for ms in job.milestones.iter() {
+                if ms.status != MilestoneStatus::Approved || ms.token.is_some() {
+                    continue;
+                }
+                let sub_key = DataKey::SubAssignment(job_id, ms.id);
+                let sub_opt: Option<SubAssignment> = env.storage().persistent().get(&sub_key);
+                if let Some(mut sub) = sub_opt {
+                    if sub.status == SubAssignmentStatus::Active {
+                        let sub_amount = if sub.amount <= ms.amount {
+                            sub.amount
+                        } else {
+                            ms.amount
+                        };
+                        let main_amount = ms.amount - sub_amount;
+                        if sub_amount > 0 {
+                            default_tc.transfer(&env.current_contract_address(), &sub.sub_freelancer, &sub_amount);
+                        }
+                        if main_amount > 0 {
+                            default_tc.transfer(&env.current_contract_address(), &job.freelancer, &main_amount);
+                        }
+                        let sub_fl = sub.sub_freelancer.clone();
+                        sub.status = SubAssignmentStatus::Paid;
+                        env.storage().persistent().set(&sub_key, &sub);
+                        env.events().publish(
+                            (symbol_short!("escrow"), symbol_short!("sub_paid")),
+                            (job_id, ms.id, sub_fl, sub_amount),
+                        );
+                    } else {
+                        default_tc.transfer(&env.current_contract_address(), &job.freelancer, &ms.amount);
+                    }
+                } else {
+                    default_tc.transfer(&env.current_contract_address(), &job.freelancer, &ms.amount);
+                }
+            }
         }
+        
         if default_refund > 0 {
             default_tc.transfer(&env.current_contract_address(), &client, &default_refund);
             refund_by_token.set(job.token.clone(), default_refund);
@@ -3518,9 +3619,44 @@ impl EscrowContract {
                 .sum();
             let tb_refund = tb.total_amount - tb_approved;
             let tc = token::Client::new(&env, &tb.token);
+            
             if tb_approved > 0 {
-                tc.transfer(&env.current_contract_address(), &job.freelancer, &tb_approved);
+                for ms in job.milestones.iter() {
+                    if ms.status != MilestoneStatus::Approved || ms.token.as_ref() != Some(&tb.token) {
+                        continue;
+                    }
+                    let sub_key = DataKey::SubAssignment(job_id, ms.id);
+                    let sub_opt: Option<SubAssignment> = env.storage().persistent().get(&sub_key);
+                    if let Some(mut sub) = sub_opt {
+                        if sub.status == SubAssignmentStatus::Active {
+                            let sub_amount = if sub.amount <= ms.amount {
+                                sub.amount
+                            } else {
+                                ms.amount
+                            };
+                            let main_amount = ms.amount - sub_amount;
+                            if sub_amount > 0 {
+                                tc.transfer(&env.current_contract_address(), &sub.sub_freelancer, &sub_amount);
+                            }
+                            if main_amount > 0 {
+                                tc.transfer(&env.current_contract_address(), &job.freelancer, &main_amount);
+                            }
+                            let sub_fl = sub.sub_freelancer.clone();
+                            sub.status = SubAssignmentStatus::Paid;
+                            env.storage().persistent().set(&sub_key, &sub);
+                            env.events().publish(
+                                (symbol_short!("escrow"), symbol_short!("sub_paid")),
+                                (job_id, ms.id, sub_fl, sub_amount),
+                            );
+                        } else {
+                            tc.transfer(&env.current_contract_address(), &job.freelancer, &ms.amount);
+                        }
+                    } else {
+                        tc.transfer(&env.current_contract_address(), &job.freelancer, &ms.amount);
+                    }
+                }
             }
+            
             if tb_refund > 0 {
                 tc.transfer(&env.current_contract_address(), &client, &tb_refund);
                 refund_by_token.set(tb.token.clone(), tb_refund);
@@ -3644,11 +3780,43 @@ impl EscrowContract {
         }
 
         if default_approved > 0 {
-            default_tc.transfer(&env.current_contract_address(), &job.freelancer, &default_approved);
+            for ms in job.milestones.iter() {
+                if ms.status != MilestoneStatus::Approved || ms.token.is_some() {
+                    continue;
+                }
+                let sub_key = DataKey::SubAssignment(job_id, ms.id);
+                let sub_opt: Option<SubAssignment> = env.storage().persistent().get(&sub_key);
+                if let Some(mut sub) = sub_opt {
+                    if sub.status == SubAssignmentStatus::Active {
+                        let sub_amount = if sub.amount <= ms.amount {
+                            sub.amount
+                        } else {
+                            ms.amount
+                        };
+                        let main_amount = ms.amount - sub_amount;
+                        if sub_amount > 0 {
+                            default_tc.transfer(&env.current_contract_address(), &sub.sub_freelancer, &sub_amount);
+                        }
+                        if main_amount > 0 {
+                            default_tc.transfer(&env.current_contract_address(), &job.freelancer, &main_amount);
+                        }
+                        let sub_fl = sub.sub_freelancer.clone();
+                        sub.status = SubAssignmentStatus::Paid;
+                        env.storage().persistent().set(&sub_key, &sub);
+                        env.events().publish(
+                            (symbol_short!("escrow"), symbol_short!("sub_paid")),
+                            (job_id, ms.id, sub_fl, sub_amount),
+                        );
+                    } else {
+                        default_tc.transfer(&env.current_contract_address(), &job.freelancer, &ms.amount);
+                    }
+                } else {
+                    default_tc.transfer(&env.current_contract_address(), &job.freelancer, &ms.amount);
+                }
+            }
         }
 
         if refund <= 0 && !has_non_default_funds {
-            // approved_amount paid above — no refund due to client, just update status
             job.status = JobStatus::Cancelled;
             env.storage().persistent().set(&get_job_key(job_id), &job);
             bump_job_ttl(&env, job_id);
@@ -3659,13 +3827,11 @@ impl EscrowContract {
             return Ok(());
         }
 
-        // Transfer default-token refund to client.
         if refund > 0 {
             default_tc.transfer(&env.current_contract_address(), &client, &refund);
             refund_by_token.set(job.token.clone(), refund);
         }
 
-        // Non-default tokens: pay approved amounts to freelancer, remainder to client.
         let tb_len = job.token_balances.len();
         for idx in 0..tb_len {
             let tb = job.token_balances.get(idx).unwrap();
@@ -3677,9 +3843,44 @@ impl EscrowContract {
                 .sum();
             let tb_refund = tb.total_amount - tb_approved;
             let tc = token::Client::new(&env, &tb.token);
+            
             if tb_approved > 0 {
-                tc.transfer(&env.current_contract_address(), &job.freelancer, &tb_approved);
+                for ms in job.milestones.iter() {
+                    if ms.status != MilestoneStatus::Approved || ms.token.as_ref() != Some(&tb.token) {
+                        continue;
+                    }
+                    let sub_key = DataKey::SubAssignment(job_id, ms.id);
+                    let sub_opt: Option<SubAssignment> = env.storage().persistent().get(&sub_key);
+                    if let Some(mut sub) = sub_opt {
+                        if sub.status == SubAssignmentStatus::Active {
+                            let sub_amount = if sub.amount <= ms.amount {
+                                sub.amount
+                            } else {
+                                ms.amount
+                            };
+                            let main_amount = ms.amount - sub_amount;
+                            if sub_amount > 0 {
+                                tc.transfer(&env.current_contract_address(), &sub.sub_freelancer, &sub_amount);
+                            }
+                            if main_amount > 0 {
+                                tc.transfer(&env.current_contract_address(), &job.freelancer, &main_amount);
+                            }
+                            let sub_fl = sub.sub_freelancer.clone();
+                            sub.status = SubAssignmentStatus::Paid;
+                            env.storage().persistent().set(&sub_key, &sub);
+                            env.events().publish(
+                                (symbol_short!("escrow"), symbol_short!("sub_paid")),
+                                (job_id, ms.id, sub_fl, sub_amount),
+                            );
+                        } else {
+                            tc.transfer(&env.current_contract_address(), &job.freelancer, &ms.amount);
+                        }
+                    } else {
+                        tc.transfer(&env.current_contract_address(), &job.freelancer, &ms.amount);
+                    }
+                }
             }
+            
             if tb_refund > 0 {
                 tc.transfer(&env.current_contract_address(), &client, &tb_refund);
                 refund_by_token.set(tb.token.clone(), tb_refund);
@@ -3767,7 +3968,7 @@ impl EscrowContract {
         let approved_amount: i128 = job
             .milestones
             .iter()
-            .filter(|m| m.status == MilestoneStatus::Approved)
+            .filter(|m| m.token.is_none() && m.status == MilestoneStatus::Approved)
             .map(|m| m.amount)
             .sum();
         let remaining = job.total_amount - approved_amount;

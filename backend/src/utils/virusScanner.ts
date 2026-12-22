@@ -98,20 +98,21 @@ export async function scanFile(filePath: string): Promise<ScanResult> {
 
     const { isInfected, viruses } = await clamScanInstance.isInfected(filePath);
 
-    if (isInfected && viruses && viruses.length > 0) {
+    if (isInfected) {
+      const detectedViruses = Array.isArray(viruses) ? viruses : [];
       auditLogger.log({
         action: "VIRUS_DETECTED",
         userId: "system",
         details: {
           filePath,
-          viruses,
+          viruses: detectedViruses,
         },
         ipAddress: "localhost",
       });
 
       return {
         isInfected: true,
-        viruses,
+        viruses: detectedViruses,
       };
     }
 

@@ -517,17 +517,15 @@ export class NotificationService {
       });
 
       if (existing) {
-        // Update if it belongs to a different user
-        if (existing.userId !== userId) {
-          await prisma.pushSubscription.update({
-            where: { endpoint: subscription.endpoint },
-            data: {
-              userId,
-              p256dh: subscription.p256dh,
-              auth: subscription.auth,
-            },
-          });
-        }
+        // Update keys and userId (covers both same-user key renewal and cross-user takeover)
+        await prisma.pushSubscription.update({
+          where: { endpoint: subscription.endpoint },
+          data: {
+            userId,
+            p256dh: subscription.p256dh,
+            auth: subscription.auth,
+          },
+        });
       } else {
         // Create new subscription
         await prisma.pushSubscription.create({

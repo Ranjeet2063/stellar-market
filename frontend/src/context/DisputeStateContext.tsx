@@ -167,7 +167,7 @@ export function DisputeStateProvider({
   const canResolve =
     !!dispute &&
     totalVotes >= dispute.minVotes &&
-    (dispute.status === "OPEN" || dispute.status === "VOTING");
+    (dispute.status === "OPEN" || dispute.status === "IN_PROGRESS");
 
   const value = useMemo<DisputeStateValue>(
     () => ({
