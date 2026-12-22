@@ -1640,6 +1640,14 @@ impl EscrowContract {
                     .instance()
                     .get(&DataKey::MultiSigSigners)
                     .unwrap();
+                // Rotating onto an address that is already a signer collapses
+                // two distinct slots into one. Because `approve_admin_action`
+                // rejects a second approval from the same address, that can
+                // make an N-of-N threshold permanently unreachable (issue
+                // #1962). Reject it the same way `AddSigner` rejects duplicates.
+                if signers.iter().any(|s| s == new_signer) {
+                    return Err(EscrowError::AlreadyInitialized);
+                }
                 if let Some(idx) = signers.iter().position(|s| s == old_signer) {
                     signers.set(idx as u32, new_signer);
                     env.storage()
