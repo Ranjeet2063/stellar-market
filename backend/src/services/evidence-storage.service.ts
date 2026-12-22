@@ -80,12 +80,21 @@ export async function uploadEvidenceBuffer({
 /** Batch-deletes up to 1000 keys in one request. No-op for an empty list. */
 export async function deleteEvidenceObjects(keys: string[]): Promise<void> {
   if (keys.length === 0) return;
-  await getS3Client().send(
+  const result = await getS3Client().send(
     new DeleteObjectsCommand({
       Bucket: getBucket(),
       Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
     }),
   );
+
+  // Quiet:true suppresses successful deletions from the response, but S3 still
+  // returns an Errors array for any keys it failed to delete. Ignoring it means
+  // callers believe the objects are gone when some may still exist in the bucket,
+  // leaving stale sensitive evidence files behind.
+  if (result.Errors && result.Errors.length > 0) {
+    const failed = result.Errors.map((e) => `${e.Key}: ${e.Code} - ${e.Message}`).join("; ");
+    throw new Error(`deleteEvidenceObjects: S3 failed to delete ${result.Errors.length} key(s): ${failed}`);
+  }
 }
 
 export async function readEvidenceObject(key: string): Promise<Buffer> {

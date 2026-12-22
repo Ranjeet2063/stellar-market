@@ -239,29 +239,52 @@ describe("ContractService Circuit Breaker", () => {
 
     jest.advanceTimersByTime(61000);
 
-    // Both concurrent calls get issued because allowRequest() returns true for every HALF_OPEN call
-    // This test documents the current behavior and will catch any regression
-    let resolveFirst: () => void;
-    const firstCallStarted = new Promise<void>((resolve) => { resolveFirst = resolve; });
+    let releaseFirstProbe!: () => void;
+    const firstProbeGate = new Promise<void>((resolve) => {
+      releaseFirstProbe = resolve;
+    });
 
-    mockPrimaryGetAccount.mockImplementation(() => {
-      resolveFirst!();
-      return Promise.resolve({
+    mockPrimaryGetAccount.mockImplementation(async () => {
+      await firstProbeGate;
+      return {
         accountId: () => "GPRIMARY",
         sequenceNumber: () => "2",
         incrementSequenceNumber: () => {},
-      });
+      };
+    });
+    mockSecondaryGetAccount.mockResolvedValue({
+      accountId: () => "GSECONDARY",
+      sequenceNumber: () => "2",
+      incrementSequenceNumber: () => {},
     });
 
-    const [result1, result2] = await Promise.all([
-      ContractService.buildCreateJobTx("GPRIMARY", "GFREELANCER", "CTOKEN", [], 123456),
-      ContractService.buildCreateJobTx("GPRIMARY", "GFREELANCER", "CTOKEN", [], 123456),
-    ]);
+    const firstRequest = ContractService.buildCreateJobTx(
+      "GPRIMARY",
+      "GFREELANCER",
+      "CTOKEN",
+      [],
+      123456
+    );
+    const secondRequest = ContractService.buildCreateJobTx(
+      "GPRIMARY",
+      "GFREELANCER",
+      "CTOKEN",
+      [],
+      123456
+    );
+
+    // While the single HALF_OPEN probe is in flight, the second call is routed to secondary
+    expect(mockPrimaryGetAccount).toHaveBeenCalledTimes(1);
+    expect(mockSecondaryGetAccount).toHaveBeenCalledTimes(1);
+
+    releaseFirstProbe();
+    const [result1, result2] = await Promise.all([firstRequest, secondRequest]);
 
     expect(result1).toBeDefined();
     expect(result2).toBeDefined();
-    // Both requests reached the primary — circuit-breaker currently does not gate to a single probe
-    expect(mockPrimaryGetAccount.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(mockPrimaryGetAccount).toHaveBeenCalledTimes(1);
+    expect(mockSecondaryGetAccount).toHaveBeenCalledTimes(1);
+    expect(ContractService.getCircuitBreakerStatus().state).toBe("CLOSED");
 
     jest.useRealTimers();
   });

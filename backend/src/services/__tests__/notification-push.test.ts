@@ -35,11 +35,20 @@ jest.mock("../../lib/notification-queue", () => ({
 }));
 
 const mockPushSubscriptionFindMany = jest.fn();
+const mockPushSubscriptionFindUnique = jest.fn();
+const mockPushSubscriptionCreate = jest.fn();
+const mockPushSubscriptionUpdate = jest.fn();
 const mockNotificationCreate = jest.fn();
 
 interface MockPrismaClient {
   notification: { create: (...args: unknown[]) => unknown };
-  pushSubscription: { findMany: (...args: unknown[]) => unknown; delete: jest.Mock };
+  pushSubscription: {
+    findMany: (...args: unknown[]) => unknown;
+    findUnique: (...args: unknown[]) => unknown;
+    create: (...args: unknown[]) => unknown;
+    update: (...args: unknown[]) => unknown;
+    delete: jest.Mock;
+  };
   $transaction: jest.Mock;
 }
 
@@ -50,6 +59,9 @@ jest.mock("@prisma/client", () => {
     },
     pushSubscription: {
       findMany: (...args: unknown[]) => mockPushSubscriptionFindMany(...args),
+      findUnique: (...args: unknown[]) => mockPushSubscriptionFindUnique(...args),
+      create: (...args: unknown[]) => mockPushSubscriptionCreate(...args),
+      update: (...args: unknown[]) => mockPushSubscriptionUpdate(...args),
       delete: jest.fn(),
     },
     $transaction: jest.fn(async (cb: (client: MockPrismaClient) => unknown) => cb(mockPrisma)),
@@ -155,5 +167,88 @@ describe("NotificationService push dispatch", () => {
     expect(result).toBeTruthy();
     expect(webpushMocked.sendNotification).not.toHaveBeenCalled();
     expect(mockPushSubscriptionFindMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("NotificationService.subscribeToPush", () => {
+  const endpoint = "https://push.example.com/device-1";
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("creates a new subscription when the endpoint does not exist", async () => {
+    mockPushSubscriptionFindUnique.mockResolvedValueOnce(null);
+    mockPushSubscriptionCreate.mockResolvedValueOnce({});
+
+    await NotificationService.subscribeToPush("user-1", {
+      endpoint,
+      p256dh: "initial-p256dh",
+      auth: "initial-auth",
+    });
+
+    expect(mockPushSubscriptionCreate).toHaveBeenCalledWith({
+      data: {
+        userId: "user-1",
+        endpoint,
+        p256dh: "initial-p256dh",
+        auth: "initial-auth",
+      },
+    });
+    expect(mockPushSubscriptionUpdate).not.toHaveBeenCalled();
+  });
+
+  it("updates p256dh and auth when the same user re-subscribes on the same endpoint", async () => {
+    mockPushSubscriptionFindUnique.mockResolvedValueOnce({
+      id: "sub-1",
+      userId: "user-1",
+      endpoint,
+      p256dh: "stale-p256dh",
+      auth: "stale-auth",
+    });
+    mockPushSubscriptionUpdate.mockResolvedValueOnce({});
+
+    await NotificationService.subscribeToPush("user-1", {
+      endpoint,
+      p256dh: "fresh-p256dh",
+      auth: "fresh-auth",
+    });
+
+    expect(mockPushSubscriptionUpdate).toHaveBeenCalledWith({
+      where: { endpoint },
+      data: {
+        userId: "user-1",
+        p256dh: "fresh-p256dh",
+        auth: "fresh-auth",
+      },
+    });
+    expect(mockPushSubscriptionCreate).not.toHaveBeenCalled();
+  });
+
+  it("preserves cross-user takeover by updating userId and keys when another user subscribes on the same endpoint", async () => {
+    mockPushSubscriptionFindUnique.mockResolvedValueOnce({
+      id: "sub-1",
+      userId: "user-1",
+      endpoint,
+      p256dh: "old-p256dh",
+      auth: "old-auth",
+    });
+    mockPushSubscriptionUpdate.mockResolvedValueOnce({});
+
+    await NotificationService.subscribeToPush("user-2", {
+      endpoint,
+      p256dh: "user2-p256dh",
+      auth: "user2-auth",
+    });
+
+    expect(mockPushSubscriptionUpdate).toHaveBeenCalledWith({
+      where: { endpoint },
+      data: {
+        userId: "user-2",
+        p256dh: "user2-p256dh",
+        auth: "user2-auth",
+      },
+    });
+    expect(mockPushSubscriptionCreate).not.toHaveBeenCalled();
   });
 });

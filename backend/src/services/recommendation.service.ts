@@ -217,6 +217,7 @@ export class RecommendationService {
     page: number = 1,
     limit: number = 10
   ) {
+    page = Math.max(1, page);
     const cacheKey = generateRecommendationsCacheKey(userId, page, limit);
 
     const { data } = await cache(cacheKey, 60, async () => {
