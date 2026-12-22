@@ -23,6 +23,14 @@ const contractId = config.stellar.escrowContractId;
 const READONLY_SOURCE = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 const STROOPS_PER_XLM = 10_000_000n;
 
+/**
+ * Approximate average ledger close time on the Stellar network, in seconds.
+ * Used to convert a ledger count into a wall-clock duration (e.g. days remaining
+ * on an escrow TTL). The Stellar protocol targets ~5 s/ledger; adjust here if
+ * the network's observed close time drifts significantly.
+ */
+const AVERAGE_LEDGER_CLOSE_TIME_SECONDS = 5;
+
 const contractCB = new CircuitBreaker({
   failureThreshold: 5,
   openDurationMs: 60_000,
@@ -1007,7 +1015,7 @@ export class ContractService {
       const expiryLedger = entry.liveUntilLedgerSeq ?? 0;
       
       const ledgersRemaining = Math.max(0, expiryLedger - currentLedger);
-      const daysRemaining = (ledgersRemaining * 5) / (24 * 60 * 60);
+      const daysRemaining = (ledgersRemaining * AVERAGE_LEDGER_CLOSE_TIME_SECONDS) / (24 * 60 * 60);
       
       return {
         currentLedger,
